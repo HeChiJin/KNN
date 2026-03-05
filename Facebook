@@ -1,0 +1,138 @@
+import pandas as pd
+
+
+data = pd.read_csv('FBlocation/train.csv')  #读取位于FBlocation文件夹中的train.csv
+print(data.shape)
+data = data.dropna   #预处理：去除有缺失值的行
+
+#查看数据基本信息
+print('删除缺失值后的数据形状：',data,shape)
+print('前5行预览：')
+print(data.head())
+
+data = data.query('x > 1.0 & x < 1.25 & y < 2.75 & y > 2.5')   #缩小数据范围，减少计算时间
+print(data.shape)
+
+y = data['place_id']   #提取标签列
+X = data.drop(['place_id','row_id'],axis=1)   #删除不必要的列
+
+#处理time列，转换为datetime格式并提取时间特征
+X['time'] = pd.to_datetime(X['time'],unit='s')
+X['day'] = X['time'].dt.day
+X['hour'] = X['time'].dt.hour
+X['weekday'] = X['time'].dt.weekday
+
+print(X)
+print('-'*50)
+# 删除原始time列，保留新的时间特征
+X = X.drop(['time'], axis=1)
+
+print("特征矩阵形状：", X.shape)
+print("标签向量形状：", y.shape)
+print("特征列：", X.columns.tolist())
+print("前5行特征数据：")
+print(X.head())
+
+
+#统计去重后的数目
+unique_places = y.nunique()
+print(f"去重后的place_id数目：{unique_places}")
+
+place_counts = y.value_counts()
+print(f"\n各place_id的重复数目：")
+print(place_counts)
+
+# 显示重复数目的统计信息
+print(f"\n重复数目统计：")
+print(f"最多重复次数：{place_counts.max()}")
+print(f"最少重复次数：{place_counts.min()}")
+print(f"平均重复次数：{place_counts.mean():.2f}")
+
+
+#保留重复次数大于2的place_id对映样本
+place_to_keep = place_counts[place_counts>2.index]
+mask = y.isin(place_to_keep)
+X_filtered = X[mask]
+y_filtered = y[mask]
+
+print(f"过滤前样本数量：{len(X)}")
+print(f"过滤后样本数量：{len(X_filtered)}")
+print(f"过滤前place_id数量：{y.nunique()}")
+print(f"过滤后place_id数量：{y_filtered.nunique()}")
+
+# 更新X和y
+X = X_filtered
+y = y_filtered
+
+print(f"\n过滤后的数据形状：")
+print(f"特征矩阵形状：{X.shape}")
+print(f"标签向量形状：{y.shape}")
+
+
+
+
+from sklearn.model_selection import train_test_split
+from sklearn.neighbors import KNeighborsClassifier
+from sklearn.preprocessing import StandardScaler
+
+X_train,X_test,y_train,y_test = train_test_split(X,y,test_size=0.25, random_state=42, stratify=y)   #划分训练集和测试集
+print(f"训练集样本数量：{len(X_train)}")
+print(f"测试集样本数量：{len(X_test)}")
+print(f"训练集place_id数量：{y_train.nunique()}")
+print(f"测试集place_id数量：{y_test.nunique()}")
+
+#标准化
+scaler = StandardScaler()
+X_train_scaled = scaler.fit_transform(X_train)   #在训练集计算均值和方差
+X_test_scaled = scaler.transform(X_test)   #测试集不计算均值方差直接标准化
+
+knn = KNeighborsClassifier(n_neighbors=5)   #创建knn分类器，其中k值为5
+
+# 训练模型
+print("\n开始训练KNN模型...")
+knn.fit(X_train_scaled, y_train)
+
+# 计算准确率
+accuracy = knn.score(X_test_scaled, y_test)
+print(f"\nKNN模型准确率：{accuracy:.4f}")
+
+
+from sklearn.model_selection import GridSearchCV
+
+#定义参数网格
+param_grid = {
+    'n_neighbors：[3,5,7,9,11]'，
+    weights:['uniform','distance']    #uniform:每个邻居的权重相同，distance:根据距离进行加权，距离越近权重越大，距离越远权重越小
+}
+
+knn_grid = KNeighborsClassifier()   #创建knn分类器
+
+# 创建网格搜索对象，使用5折交叉验证
+grid_search = GridSearchCV(
+    estimator=knn_grid,
+    param_grid=param_grid,
+    cv=3,
+    scoring='accuracy',
+    n_jobs=-1,
+    verbose=1
+)
+
+#执行网格搜索
+print('开始搜索：')
+grid_search.fit(X_train_scaled,y_train)
+
+#输出最佳参数和最佳得分
+print(f'最佳参数：{grid_search.best_params}')
+print(f'最佳交叉验证得分：{grid_search.best_score_:.4f}')
+
+#使用最佳参数在测试集上评估
+best_knn = grid_search.best_estimator_
+test_accuracy = best_knn.score(X_test_scaled,y_test)
+
+#显示所有参数组合的效果
+print('所有参数组合的效果：\n')
+results = grid_search.cv_results_
+for i in range(len(results['params'])):
+    print(f"n_neighbors={results['params'][i]['n_neighbors']}: "
+          f"平均得分={results['mean_test_score'][i]:.4f} "
+          f"(±{results['std_test_score'][i]:.4f})")
